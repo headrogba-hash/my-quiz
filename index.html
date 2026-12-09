@@ -167,6 +167,20 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
   .chips li { font-size: 14px; padding: 3px 10px; border-radius: 999px; background: #eef1f7; }
   .chips.missing li { background: #fde8eb; color: var(--pen); }
+  /* 학생별 답 보기 */
+  .chips li.has-pick { padding: 0; background: none; }
+  .chips .pick { font: inherit; font-size: 14px; padding: 3px 10px; border-radius: 999px; border: 1px solid transparent; background: #eef1f7; color: var(--ink); cursor: pointer; }
+  .chips .pick:hover { border-color: var(--bar); }
+  .chips .pick[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  .student-detail { margin-top: 10px; padding: 12px 14px; background: var(--paper); border: 1px solid var(--rule); border-radius: 10px; }
+  .student-detail .sd-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+  .student-detail .sd-head strong { font-size: 17px; }
+  .student-detail .sd-wrong { color: var(--pen); font-weight: 600; font-size: 15px; }
+  .student-detail .sd-ok { color: var(--ok); font-weight: 600; font-size: 15px; }
+  .sd-grid { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .sd-grid li { font-size: 14px; padding: 3px 9px; border-radius: 8px; border: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .sd-grid li.wrong { border-color: var(--pen); color: var(--pen); background: #fde8eb; }
+  .sd-grid li .k { color: var(--muted); }
   .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 12px; }
   .tools .th { width: 120px; }
 
@@ -457,6 +471,7 @@ const KEY_THRESHOLD = 'formative-omr:threshold';
 let myEvals = readJSON(KEY_TEACHER, []);
 let current = null;      // 결과를 보고 있는 평가 { id, token, ... }
 let currentData = null;  // 서버에서 받은 결과
+let pickedNum = null;    // 답을 자세히 보고 있는 학생 번호
 let pollTimer = null;
 
 function saveMyEvals() { writeJSON(KEY_TEACHER, myEvals); }
@@ -600,6 +615,7 @@ $('c-submit').addEventListener('click', async () => {
 function openResult(ev) {
   current = ev;
   currentData = null;
+  pickedNum = null;
   $('r-title').textContent = ev.title;
   $('r-badge').textContent = '';
   $('r-qr').innerHTML = qrSvg(studentLink(ev.id));
@@ -680,20 +696,36 @@ function renderResult() {
 
   // 제출한 학생 / 아직 안 낸 번호
   const subsBox = $('r-subs');
+  const focusedNum = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.num : null;
   subsBox.innerHTML = '';
   if (st.n) {
     const h = document.createElement('div');
     h.className = 'sub';
     h.style.cssText = 'font-size:14px;color:var(--muted);margin-top:4px';
-    h.textContent = '제출한 학생 (맞힌 문항 수)';
+    h.textContent = '제출한 학생 (맞힌 문항 수) · 누르면 틀린 문항을 볼 수 있어요';
     const ul = document.createElement('ul');
     ul.className = 'chips';
     subs.forEach((s, i) => {
       const li = document.createElement('li');
-      li.textContent = `${s.num}번 ${s.nick} (${st.scores[i]}/${ev.itemCount})`;
+      li.className = 'has-pick';
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pick';
+      b.setAttribute('aria-pressed', String(s.num === pickedNum));
+      b.dataset.num = String(s.num);
+      b.textContent = `${s.num}번 ${s.nick} (${st.scores[i]}/${ev.itemCount})`;
+      b.addEventListener('click', () => {
+        pickedNum = pickedNum === s.num ? null : s.num;
+        renderResult();
+      });
+      li.appendChild(b);
       ul.appendChild(li);
     });
     subsBox.append(h, ul);
+    if (focusedNum) { const f = ul.querySelector(`[data-num="${focusedNum}"]`); if (f) f.focus(); }
+    const picked = subs.find(s => s.num === pickedNum);
+    if (picked) subsBox.appendChild(studentDetail(ev, picked));
+    else pickedNum = null;
   }
   if (ev.students) {
     const done = new Set(subs.map(s => s.num));
@@ -734,6 +766,30 @@ function renderResult() {
       <div class="dist" aria-label="${i + 1}번 정답 ${it.key}번, 선택한 학생 수">${dist}</div>`;
     box.appendChild(row);
   });
+}
+
+// 한 학생이 고른 답과 틀린 문항
+function studentDetail(ev, s) {
+  const wrong = [];
+  let items = '';
+  ev.answerKey.forEach((key, i) => {
+    const a = s.answers[i] || 0;
+    const ok = a === key;
+    if (!ok) wrong.push(i + 1);
+    const mine = a ? CIRCLED[a] : '빈칸';
+    items += ok
+      ? `<li>${i + 1}번 ${mine}</li>`
+      : `<li class="wrong">${i + 1}번 ${mine} <span class="k">→ 정답 ${CIRCLED[key]}</span></li>`;
+  });
+  const box = document.createElement('div');
+  box.className = 'student-detail';
+  box.setAttribute('aria-live', 'polite');
+  const head = wrong.length
+    ? `<span class="sd-wrong">틀린 문항: ${wrong.map(n => n + '번').join(', ')}</span>`
+    : `<span class="sd-ok">모두 맞혔어요</span>`;
+  box.innerHTML = `<div class="sd-head"><strong></strong>${head}</div><ul class="sd-grid">${items}</ul>`;
+  box.querySelector('strong').textContent = `${s.num}번 ${s.nick}`;
+  return box;
 }
 
 $('r-threshold').addEventListener('input', () => {
